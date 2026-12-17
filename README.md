@@ -17,6 +17,18 @@
 
 ---
 
+## Sponsors
+
+<p align="center">
+  <a href="https://cubepath.com/?utm_source=open-source&utm_medium=referral&utm_campaign=hosted-on-cubepath">
+    <img alt="" src="https://cubepath.com/brand/cubepath-icon.png" width="64" height="64">
+    <br>
+    <strong>Hosted on CubePath</strong>
+  </a>
+</p>
+
+---
+
 ## ✨ Features
 
 - 🚀 **Easy Deployment** - One-click installation and setup
