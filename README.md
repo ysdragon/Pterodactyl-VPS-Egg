@@ -7,7 +7,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/ysdragon/Pterodactyl-VPS-Egg?style=for-the-badge)](https://github.com/ysdragon/Pterodactyl-VPS-Egg/stargazers)
 [![GitHub Issues](https://img.shields.io/github/issues/ysdragon/Pterodactyl-VPS-Egg?style=for-the-badge)](https://github.com/ysdragon/Pterodactyl-VPS-Egg/issues)
 
-**A powerful and lightweight Virtual Private Server (VPS) egg for Pterodactyl Panel**
+**A powerful and lightweight Virtual Private Server (VPS) egg for Pterodactyl, Pelican and Calagopus panels**
 
 *Supporting multiple architectures and 20+ Linux distributions*
 
@@ -81,9 +81,9 @@
 1. **Download the Egg**
    - Download the [`egg-vps.json`](egg-vps.json) configuration file from this repository.
 
-2. **Import to Pterodactyl**
-   - Navigate to your Pterodactyl Admin Panel
-   - Go to **Nests** > **Import Egg**
+2. **Import to your panel**
+   - Navigate to your Pterodactyl, Pelican or Calagopus admin panel
+   - Go to **Nests** > **Import Egg** (or the equivalent egg import in your panel)
    - Upload the `egg-vps.json` file
    - Configure the egg settings as needed
 
@@ -96,7 +96,7 @@
 
 Once your VPS is running:
 
-1. **Access the Console** - Use the Pterodactyl web console to interact with your VPS
+1. **Access the Console** - Use your panel's web console to interact with your VPS
 2. **Run `help`** - View all available custom commands
 3. **Customize Settings** - Configure your environment as needed
 
@@ -231,7 +231,7 @@ The configuration file is located at `/gui_config.yml` and is automatically crea
 | `port` | Port number for noVNC web interface | `6080` |
 
 > [!NOTE]
-> Remember to configure the VNC and noVNC ports in your Pterodactyl panel allocations!
+> Remember to configure the VNC and noVNC ports in your panel allocations!
 
 > [!WARNING]
 > The default VNC password should be changed immediately after installation for security reasons.
