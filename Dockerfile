@@ -1,5 +1,6 @@
-# Use Alpine as the base image
-FROM alpine:3.23
+# syntax=docker/dockerfile:1
+# Use Alpine as the base image (pinned by version and digest)
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Set the PRoot version
 ENV PROOT_VERSION=5.4.0
@@ -8,8 +9,7 @@ ENV PROOT_VERSION=5.4.0
 ENV LANG=en_US.UTF-8
 
 # Install necessary packages
-RUN apk update && \
-    apk add --no-cache \
+RUN apk add --no-cache \
         bash \
         jq \
         curl \
@@ -22,11 +22,11 @@ RUN apk update && \
 RUN ARCH=$(uname -m) && \
     mkdir -p /usr/local/bin && \
     proot_url="https://github.com/ysdragon/proot-static/releases/download/v${PROOT_VERSION}/proot-${ARCH}-static" && \
-    curl -Ls "$proot_url" -o /usr/local/bin/proot && \
+    curl -fLsS "$proot_url" -o /usr/local/bin/proot && \
     chmod 755 /usr/local/bin/proot
 
 # Create a non-root user
-RUN adduser -D -h /home/container -s /bin/sh container
+RUN adduser -D -u 1000 -h /home/container -s /bin/sh container
 
 # Switch to the new user
 USER container
