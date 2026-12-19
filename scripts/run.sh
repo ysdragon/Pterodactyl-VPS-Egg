@@ -93,12 +93,13 @@ reinstall() {
     for entry in /.[!.]* /*; do
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         case "$entry" in
-            /dev|/proc|/sys|/bin|/sbin|/lib|/lib64|/usr|/etc) continue ;;
+            /dev|/proc|/sys|/.trash|/bin|/sbin|/lib|/lib64|/usr|/etc) continue ;;
         esac
-        rm -rf "$entry"
+        rm -rf "$entry" 2>/dev/null
     done
-    rm -rf /etc /sbin /bin /lib /lib64
-    rm -rf /usr
+    # One rm for everything left: a second rm could not start once the
+    # first deleted the loader and libraries it needs.
+    rm -rf /etc /sbin /bin /lib /lib64 /usr 2>/dev/null
 }
 
 install_pkg() {
