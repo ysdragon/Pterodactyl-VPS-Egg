@@ -83,10 +83,22 @@ save_to_history() {
 }
 
 # Function reinstall the OS
-reinstall() {    
+reinstall() {
     log "INFO" "Reinstalling the OS..." "$YELLOW"
-    
-    find / -mindepth 1 -xdev -delete > /dev/null 2>&1
+
+    # Some rootfs images ship no findutils, so delete with the shell itself.
+    # dev, proc and sys are proot binds of the host and must stay. The
+    # directories holding the shell, rm and their libraries go last, or
+    # deleting them first breaks every rm after that point.
+    for entry in /.[!.]* /*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "$entry" in
+            /dev|/proc|/sys|/bin|/sbin|/lib|/lib64|/usr|/etc) continue ;;
+        esac
+        rm -rf "$entry"
+    done
+    rm -rf /etc /sbin /bin /lib /lib64
+    rm -rf /usr
 }
 
 install_pkg() {
