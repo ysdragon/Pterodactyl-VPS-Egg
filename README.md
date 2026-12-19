@@ -36,7 +36,7 @@
 - 🏗️ **Multi-Architecture** - Support for AMD64, ARM64, and RISCV64
 - 🐧 **20+ Linux Distros** - Wide range of operating systems supported
 - 🔌 **Port Management** - TCP/UDP support with dynamic port mapping
-- 🖥️ **GUI/Remote Desktop** - VNC server with browser access via noVNC
+- 🖥️ **GUI/Remote Desktop** - VNC with browser access via noVNC, plus XRDP for native RDP clients
 
 ## 🏗️ Supported Architectures
 
@@ -118,6 +118,9 @@ The VPS egg includes several built-in commands to help you manage your server:
 | `stop-vnc` | Stop the VNC server | `stop-vnc` |
 | `start-novnc` | Start noVNC for browser access | `start-novnc` |
 | `stop-novnc` | Stop noVNC | `stop-novnc` |
+| `install-xrdp` | Install XRDP (requires `install-gui`) | `install-xrdp` |
+| `start-xrdp` | Start the XRDP server | `start-xrdp` |
+| `stop-xrdp` | Stop the XRDP server | `stop-xrdp` |
 | `start-tunnel` | Start Cloudflare tunnel (public URL) | `start-tunnel` |
 | `stop-tunnel` | Stop Cloudflare tunnel | `stop-tunnel` |
 | `gui-status` | Show GUI server status | `gui-status` |
@@ -228,8 +231,21 @@ The configuration file is located at `/gui_config.yml` and is automatically crea
 | `enable` | Enable noVNC web access | `true` |
 | `port` | Port number for noVNC web interface | `6080` |
 
+### XRDP Options
+
+XRDP provides native RDP access to the desktop. Run `install-xrdp` after `install-gui`, then use `start-xrdp` and `stop-xrdp` to control the server.
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `enable` | Enable XRDP | `true` |
+| `port` | Port number for XRDP | User selected |
+| `username` | Username for RDP login | `vpsuser` |
+| `password` | Password for RDP login | User defined |
+
+**XRDP is supported on:** Debian, Ubuntu, Kali, Devuan, Linux Mint, Alt Linux, Fedora, Arch Linux, Alpine, Chimera and Void Linux.
+
 > [!NOTE]
-> Remember to configure the VNC and noVNC ports in your panel allocations!
+> Remember to configure the VNC, noVNC and XRDP ports in your panel allocations!
 
 > [!WARNING]
 > The default VNC password should be changed immediately after installation for security reasons.
@@ -252,13 +268,20 @@ vnc:
 novnc:
   enable: true
   port: "6080"
+
+xrdp:
+  enable: true
+  port: "3389"
+  username: "vpsuser"
+  password: "your_secure_password"
 ```
 
 ### Accessing Your Desktop
 
 1. **Via VNC Client**: Connect to `<server-ip>:<vnc_port>` using any VNC client
 2. **Via Browser (noVNC)**: Navigate to `http://<server-ip>:<novnc_port>` in your web browser
-3. **Via Cloudflare Tunnel**: Use `start-tunnel` for a public URL (useful when behind NAT)
+3. **Via RDP Client**: After `install-xrdp` and `start-xrdp`, connect to `<server-ip>:<xrdp_port>` as the configured XRDP user
+4. **Via Cloudflare Tunnel**: Use `start-tunnel` for a public URL (useful when behind NAT)
 
 ## 🤝 Contributing
 
