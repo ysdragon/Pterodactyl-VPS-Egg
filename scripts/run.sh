@@ -196,6 +196,8 @@ parse_gui_config() {
         VNC_PORT=$(grep -A5 '^vnc:' "$GUI_CONFIG_FILE" | grep -E '^\s*port:' | head -1 | sed 's/.*: *"\?\([^"]*\)"\?/\1/' | tr -d ' ')
         VNC_PASSWORD=$(grep -A5 '^vnc:' "$GUI_CONFIG_FILE" | grep -E '^\s*password:' | sed 's/.*: *"\?\([^"]*\)"\?/\1/' | tr -d ' ')
         NOVNC_PORT=$(grep -A3 '^novnc:' "$GUI_CONFIG_FILE" | grep -E '^\s*port:' | sed 's/.*: *"\?\([^"]*\)"\?/\1/' | tr -d ' ')
+        XRDP_PORT=$(grep -A5 '^xrdp:' "$GUI_CONFIG_FILE" | grep -E '^\s*port:' | head -1 | sed 's/.*: *"\?\([^"]*\)"\?/\1/' | tr -d ' ')
+        XRDP_USER=$(grep -A5 '^xrdp:' "$GUI_CONFIG_FILE" | grep -E '^\s*username:' | head -1 | sed 's/.*: *"\?\([^"]*\)"\?/\1/' | tr -d ' ')
         
         VNC_PORT="${VNC_PORT:-5901}"
         NOVNC_PORT="${NOVNC_PORT:-6080}"
@@ -537,6 +539,150 @@ stop_tunnel() {
     log "SUCCESS" "Tunnel stopped." "$GREEN"
 }
 
+install_xrdp() {
+    if [ ! -f "$GUI_CONFIG_FILE" ]; then
+        log "ERROR" "GUI not installed. Run 'install-gui' first." "$RED"
+        return 1
+    fi
+    parse_gui_config
+    if grep -q '^xrdp:' "$GUI_CONFIG_FILE" 2>/dev/null; then
+        log "WARNING" "XRDP is already installed. Run 'start-xrdp' to start it." "$YELLOW"
+        return 1
+    fi
+    distro=$(grep -E '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')
+    if command -v xrdp > /dev/null 2>&1; then
+        log "INFO" "XRDP package already present, configuring it." "$YELLOW"
+    else
+    log "INFO" "Installing XRDP for $distro..." "$YELLOW"
+    case "$distro" in
+        "debian"|"ubuntu"|"linuxmint"|"kali"|"devuan"|"altlinux")
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xrdp xorgxrdp > /dev/null 2>&1
+            ;;
+        "fedora")
+            dnf install -y xrdp xorgxrdp xsetroot > /dev/null 2>&1
+            ;;
+        "arch"|"archlinux")
+            pacman -Sy --noconfirm --needed xrdp > /dev/null 2>&1
+            ;;
+        "alpine"|"chimera")
+            sed -i 's|^#\(.*\/community\)$|\1|' /etc/apk/repositories 2>/dev/null
+            echo y | apk add --no-cache xrdp xorgxrdp > /dev/null 2>&1
+            ;;
+        "void")
+            xbps-install -y xrdp > /dev/null 2>&1
+            ;;
+        *)
+            log "ERROR" "XRDP is not supported on $distro." "$RED"
+            return 1
+            ;;
+    esac
+    fi
+    if ! command -v xrdp > /dev/null 2>&1; then
+        log "ERROR" "XRDP package not available for $distro." "$RED"
+        return 1
+    fi
+    printf "Enter XRDP port (one of your allocated ports): "
+    read -r xrdp_port
+    printf "Enter XRDP password: "
+    read -r xrdp_password
+    if [ -z "$xrdp_port" ] || [ -z "$xrdp_password" ]; then
+        log "ERROR" "Port and password are required." "$RED"
+        return 1
+    fi
+    # Login user with the chosen password, sesman authenticates via PAM
+    if ! id vpsuser > /dev/null 2>&1; then
+        useradd -m -s /bin/sh vpsuser 2>/dev/null || adduser -D -s /bin/sh vpsuser 2>/dev/null
+    fi
+    printf 'vpsuser:%s\n' "$xrdp_password" | chpasswd 2>/dev/null
+    printf 'root:%s\n' "$xrdp_password" | chpasswd 2>/dev/null
+    # Session script: same desktop as VNC, blue background included
+    mkdir -p /etc/xrdp
+    cat > /etc/xrdp/startwm.sh <<'XSTARTWM'
+#!/bin/sh
+export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
+if command -v dbus-launch > /dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax)" 2>/dev/null
+fi
+if command -v xsetroot > /dev/null 2>&1; then
+    xsetroot -solid "#2e5a88" 2>/dev/null
+fi
+if command -v icewm > /dev/null 2>&1; then
+    exec icewm
+elif command -v openbox > /dev/null 2>&1; then
+    openbox 2>/dev/null &
+    sleep 1
+    if command -v lxpanel > /dev/null 2>&1; then
+        exec lxpanel
+    elif command -v tint2 > /dev/null 2>&1; then
+        exec tint2
+    fi
+fi
+exec xterm
+XSTARTWM
+    chmod +x /etc/xrdp/startwm.sh
+    # Fedora runs its own startwm path instead of /etc/xrdp/startwm.sh
+    if [ -d /usr/libexec/xrdp ]; then
+        cp /etc/xrdp/startwm.sh /usr/libexec/xrdp/startwm-bash.sh
+        chmod +x /usr/libexec/xrdp/startwm-bash.sh
+    fi
+    cp /etc/xrdp/startwm.sh "$HOME/.xsession" 2>/dev/null
+    chmod +x "$HOME/.xsession" 2>/dev/null
+    if [ -f /etc/xrdp/xrdp.ini ]; then
+        awk -v p="$xrdp_port" '!done && /^port=/ {print "port=" p; done=1; next} {print}' /etc/xrdp/xrdp.ini > /tmp/xrdp.ini && mv /tmp/xrdp.ini /etc/xrdp/xrdp.ini
+        sed -i "s/^security_layer=.*/security_layer=rdp/" /etc/xrdp/xrdp.ini
+        sed -i "s/^crypt_level=.*/crypt_level=none/" /etc/xrdp/xrdp.ini
+    fi
+    cat >> "$GUI_CONFIG_FILE" <<EOF
+
+xrdp:
+  enable: true
+  port: "$xrdp_port"
+  username: "vpsuser"
+  password: "$xrdp_password"
+EOF
+    log "SUCCESS" "XRDP installed. Run 'start-xrdp' to start it." "$GREEN"
+    log "INFO" "Connect with an RDP client to <server-ip>:$xrdp_port as vpsuser" "$YELLOW"
+}
+
+start_xrdp() {
+    if [ ! -f "$GUI_CONFIG_FILE" ]; then
+        log "ERROR" "GUI not installed. Run 'install-gui' first." "$RED"
+        return 1
+    fi
+    parse_gui_config
+    if [ -z "$XRDP_PORT" ]; then
+        log "ERROR" "XRDP not installed. Run 'install-xrdp' first." "$RED"
+        return 1
+    fi
+    if pgrep -x "xrdp" > /dev/null 2>&1; then
+        log "WARNING" "XRDP is already running." "$YELLOW"
+        return 0
+    fi
+    log "INFO" "Starting XRDP on port $XRDP_PORT..." "$YELLOW"
+    mkdir -p /var/run/xrdp /var/log 2>/dev/null
+    if command -v xrdp-sesman > /dev/null 2>&1; then
+        xrdp-sesman > /dev/null 2>&1 &
+        sleep 1
+    fi
+    xrdp --nodaemon > /dev/null 2>&1 &
+    sleep 2
+    if pgrep -x "xrdp" > /dev/null 2>&1; then
+        log "SUCCESS" "XRDP started on port $XRDP_PORT" "$GREEN"
+        log "INFO" "Connect with an RDP client to <server-ip>:$XRDP_PORT as ${XRDP_USER:-vpsuser}" "$YELLOW"
+    else
+        log "ERROR" "XRDP failed to start." "$RED"
+        return 1
+    fi
+}
+
+stop_xrdp() {
+    log "INFO" "Stopping XRDP..." "$YELLOW"
+    pkill -x "xrdp" > /dev/null 2>&1
+    pkill -x "xrdp-sesman" > /dev/null 2>&1
+    log "SUCCESS" "XRDP stopped." "$GREEN"
+}
+
 gui_status() {
     printf "\n${CYAN}GUI Server Status:${NC}\n\n"
     
@@ -565,6 +711,13 @@ gui_status() {
     fi
     printf "    Port: $NOVNC_PORT\n\n"
     
+    printf "  ${YELLOW}XRDP:${NC}\n"
+    if pgrep -x "xrdp" > /dev/null 2>&1; then
+        printf "    Status: ${GREEN}Running${NC}\n"
+    else
+        printf "    Status: ${RED}Stopped${NC}\n"
+    fi
+    printf "    Port: ${XRDP_PORT:-not installed}\n\n"
     printf "  ${YELLOW}Tunnel:${NC}\n"
     if pgrep -f "cloudflared.*tunnel" > /dev/null 2>&1; then
         printf "    Status: ${GREEN}Running${NC}\n"
@@ -760,6 +913,21 @@ execute_command() {
         ;;
         "stop-novnc")
             stop_novnc
+            print_prompt "$user"
+            return 0
+        ;;
+        "install-xrdp")
+            install_xrdp
+            print_prompt "$user"
+            return 0
+        ;;
+        "start-xrdp")
+            start_xrdp
+            print_prompt "$user"
+            return 0
+        ;;
+        "stop-xrdp")
+            stop_xrdp
             print_prompt "$user"
             return 0
         ;;
