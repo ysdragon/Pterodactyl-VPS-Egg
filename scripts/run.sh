@@ -133,6 +133,24 @@ install_wget() {
     install_pkg wget
 }
 
+ensure_tar() {
+    if command -v tar > /dev/null 2>&1; then
+        return 0
+    fi
+    log "INFO" "Installing tar." "$YELLOW"
+    # Chimera ships GNU tar as the gtar package, without a tar binary
+    if [ "$(grep -E '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')" = "chimera" ]; then
+        install_pkg gtar
+        [ -x /usr/bin/gtar ] && ln -sf /usr/bin/gtar /usr/local/bin/tar
+    else
+        install_pkg tar
+    fi
+    if ! command -v tar > /dev/null 2>&1; then
+        log "ERROR" "tar is not installed and could not be installed." "$RED"
+        return 1
+    fi
+}
+
 GUI_CONFIG_FILE="/gui_config.yml"
 VNC_DIR="$HOME/.vnc"
 
@@ -586,11 +604,7 @@ show_system_status() {
 
 # Function to create a backup
 create_backup() {
-    # Check if tar is installed
-    if ! command -v tar > /dev/null 2>&1; then
-        log "ERROR" "tar is not installed. Please install tar first." "$RED"
-        return 1
-    fi
+    ensure_tar || return 1
 
     backup_file="/backup_$(date +%Y%m%d%H%M%S).tar.gz"
     exclude_file="/tmp/exclude-list.txt"
@@ -621,11 +635,7 @@ EOF
 restore_backup() {
     backup_file="$1"
 
-    # Check if tar is installed
-    if ! command -v tar > /dev/null 2>&1; then
-        log "ERROR" "tar is not installed. Please install tar first." "$RED"
-        return 1
-    fi
+    ensure_tar || return 1
 
     if [ -z "$backup_file" ]; then
         log "INFO" "Usage: restore <backup_file>" "$YELLOW"
