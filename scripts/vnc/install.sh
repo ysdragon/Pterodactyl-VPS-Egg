@@ -206,7 +206,18 @@ install_desktop_environment() {
             de_startup=$(install_de_alpine "$de")
             ;;
         "arch"|"archlinux")
-            pacman -Syu --noconfirm >&2
+            # The rootfs ships no pacman keyring, and without one every
+            # package signature check fails under proot.
+            # The default mirror can be unusably slow from some
+            # locations, put the geo mirror first.
+            if ! grep -q "geo.mirror.pkgbuild.com" /etc/pacman.d/mirrorlist 2>/dev/null; then
+                sed -i '1i Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' /etc/pacman.d/mirrorlist
+            fi
+            if [ ! -d /etc/pacman.d/gnupg ]; then
+                pacman-key --init >&2
+                pacman-key --populate archlinux >&2
+            fi
+            pacman -Sy --noconfirm >&2
             de_startup=$(install_de_arch "$de")
             ;;
         "fedora")
