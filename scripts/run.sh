@@ -265,19 +265,32 @@ start_vnc() {
                 sleep 2
                 # Check if it's still running
                 if ! pgrep -x "$primary_panel" > /dev/null 2>&1; then
-                    log "WARNING" "$primary_panel crashed (likely D-Bus), falling back to tint2" "$YELLOW"
-                    tint2 2>/dev/null &
+                    log "WARNING" "$primary_panel crashed (likely D-Bus), falling back" "$YELLOW"
+                    if command -v tint2 > /dev/null 2>&1; then
+                        tint2 2>/dev/null &
+                    elif command -v lxqt-panel > /dev/null 2>&1; then
+                        lxqt-panel 2>/dev/null &
+                    fi
                 fi
-            else
+            elif command -v tint2 > /dev/null 2>&1; then
                 tint2 2>/dev/null &
+            elif command -v lxqt-panel > /dev/null 2>&1; then
+                lxqt-panel 2>/dev/null &
             fi
         }
 
         case "$GUI_DE" in
             xfce4)
-                xfwm4 --compositor=off 2>/dev/null &
-                sleep 1
-                start_panel_with_fallback xfce4-panel
+                if command -v icewm > /dev/null 2>&1; then
+                    # XFCE panel needs Xfconf over D-Bus, which fails
+                    # under proot; IceWM has its own taskbar and menu.
+                    icewm 2>/dev/null &
+                    sleep 1
+                else
+                    xfwm4 --compositor=off 2>/dev/null &
+                    sleep 1
+                    start_panel_with_fallback xfce4-panel
+                fi
                 # Skip xfdesktop — requires D-Bus, causes black screen in containers
                 ;;
             lxde)
@@ -306,6 +319,12 @@ start_vnc() {
                 tint2 2>/dev/null &
                 ;;
         esac
+
+        # No desktop manager draws the background, so without this the
+        # screen is black behind the panel.
+        if command -v xsetroot > /dev/null 2>&1; then
+            xsetroot -solid "#2e5a88" 2>/dev/null
+        fi
 
         log "INFO" "Desktop started: $GUI_DE" "$YELLOW"
         sleep 2
