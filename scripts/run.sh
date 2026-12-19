@@ -89,39 +89,48 @@ reinstall() {
     find / -mindepth 1 -xdev -delete > /dev/null 2>&1
 }
 
-install_wget() {
+install_pkg() {
+    pkg="$1"
     distro=$(grep -E '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')
-    
+
     case "$distro" in
-        "debian"|"ubuntu"|"devuan"|"linuxmint"|"kali")
-            apt-get update -qq && apt-get install -y -qq wget > /dev/null 2>&1
+        "debian"|"ubuntu"|"devuan"|"linuxmint"|"kali"|"altlinux")
+            apt-get update -qq && apt-get install -y -qq "$pkg" > /dev/null 2>&1
         ;;
         "void")
-            xbps-install -Syu wget > /dev/null 2>&1
+            xbps-install -Sy "$pkg" > /dev/null 2>&1
         ;;
         "centos"|"fedora"|"rocky"|"almalinux"|"openEuler"|"amzn"|"ol")
-            yum install -y -q wget > /dev/null 2>&1
+            if command -v dnf > /dev/null 2>&1; then
+                dnf install -y -q "$pkg" > /dev/null 2>&1
+            else
+                yum install -y -q "$pkg" > /dev/null 2>&1
+            fi
         ;;
-        "opensuse"|"opensuse-tumbleweed"|"opensuse-leap")
-            zypper install -y -q wget > /dev/null 2>&1
+        "opensuse"|"opensuse-tumbleweed"|"opensuse-leap"|"sles")
+            zypper --non-interactive --quiet install "$pkg" > /dev/null 2>&1
         ;;
         "alpine"|"chimera")
-            apk add -q --no-interactive --no-scripts wget > /dev/null 2>&1
+            echo y | apk add --no-cache "$pkg" > /dev/null 2>&1
         ;;
-        "gentoo")
-            emerge --sync -q && emerge -q wget > /dev/null 2>&1
+        "gentoo"|"funtoo")
+            emerge -q "$pkg" > /dev/null 2>&1
         ;;
-        "arch")
-            pacman -Syu --noconfirm --quiet wget > /dev/null 2>&1
+        "arch"|"archlinux")
+            pacman -Sy --noconfirm --needed "$pkg" > /dev/null 2>&1
         ;;
         "slackware")
-            yes | slackpkg install wget > /dev/null 2>&1
+            yes | slackpkg install "$pkg" > /dev/null 2>&1
         ;;
         *)
             log "ERROR" "Unsupported distribution: $distro" "$RED"
             return 1
         ;;
     esac
+}
+
+install_wget() {
+    install_pkg wget
 }
 
 GUI_CONFIG_FILE="/gui_config.yml"
@@ -527,8 +536,8 @@ install_ssh() {
         return 1
     fi
 
-    # Install wget if not found
-    if ! command -v wget &> /dev/null; then
+    # A downloader is enough, most rootfs images already ship curl
+    if ! command -v wget > /dev/null 2>&1 && ! command -v curl > /dev/null 2>&1; then
         log "INFO" "Installing wget." "$YELLOW"
         install_wget
     fi
@@ -542,10 +551,20 @@ install_ssh() {
     url="https://github.com/ysdragon/ssh/releases/latest/download/ssh-$arch"
     
     # Download the SSH binary
-    wget -q -O /usr/local/bin/ssh "$url" || {
+    mkdir -p /usr/local/bin
+    if command -v curl > /dev/null 2>&1; then
+        curl -fsSL -o /usr/local/bin/ssh "$url"
+    elif command -v wget > /dev/null 2>&1; then
+        # Some rootfs images ship no CA bundle, so wget cannot verify
+        # the certificate. Retry without verification only then.
+        wget -q -O /usr/local/bin/ssh "$url" || \
+            wget -q --no-check-certificate -O /usr/local/bin/ssh "$url"
+    fi
+    if [ ! -s /usr/local/bin/ssh ]; then
         log "ERROR" "Failed to download SSH." "$RED"
+        rm -f /usr/local/bin/ssh
         return 1
-    }
+    fi
     
     # Make the binary executable
     chmod +x /usr/local/bin/ssh || {
