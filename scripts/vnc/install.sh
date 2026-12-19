@@ -116,6 +116,29 @@ install_de_alpine() {
     esac
 }
 
+install_de_chimera() {
+    de="$1"
+    log "INFO" "Installing packages for Chimera (this may take a while)..." "$YELLOW" >&2
+
+    # The desktop and VNC packages live in the user repository, which
+    # the rootfs does not enable by default.
+    mkdir -p /etc/apk
+    if ! grep -q "current/user" /etc/apk/repositories 2>/dev/null; then
+        printf '%s\n' "https://repo.chimera-linux.org/current/main" \
+            "https://repo.chimera-linux.org/current/user" > /etc/apk/repositories
+    fi
+    apk update > /dev/null 2>&1
+
+    # Chimera has no tigervnc, so the desktop runs on Xvfb and x11vnc
+    # serves it. Only XFCE is packaged, whatever was picked.
+    if [ "$de" != "xfce4" ]; then
+        log "WARNING" "Only XFCE is available on Chimera, installing XFCE instead." "$YELLOW" >&2
+    fi
+    echo y | apk add --no-cache dbus dbus-x11 xserver-xorg-xvfb x11vnc \
+        xfce4 xfce4-terminal curl gtar python >&2
+    echo "startxfce4"
+}
+
 install_de_arch() {
     de="$1"
     case "$de" in
@@ -201,9 +224,12 @@ install_desktop_environment() {
             apt-get update -qq >&2
             de_startup=$(install_de_debian "$de")
             ;;
-        "alpine"|"chimera")
+        "alpine")
             apk update >&2
             de_startup=$(install_de_alpine "$de")
+            ;;
+        "chimera")
+            de_startup=$(install_de_chimera "$de")
             ;;
         "arch"|"archlinux")
             # The rootfs ships no pacman keyring, and without one every
@@ -264,9 +290,25 @@ install_vnc_server() {
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tigervnc-standalone-server tigervnc-common > /dev/null 2>&1
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq novnc websockify > /dev/null 2>&1
             ;;
-        "alpine"|"chimera")
+        "alpine")
             apk add --no-cache tigervnc > /dev/null 2>&1
             apk add --no-cache novnc websockify > /dev/null 2>&1
+            ;;
+        "chimera")
+            # No novnc or websockify packages, use the upstream releases.
+            if [ ! -d /usr/share/novnc ]; then
+                curl -fsSL https://github.com/novnc/noVNC/archive/refs/tags/v1.6.0.tar.gz -o /tmp/novnc.tar.gz
+                mkdir -p /usr/share/novnc
+                gtar xzf /tmp/novnc.tar.gz -C /usr/share/novnc --strip-components=1
+            fi
+            if ! command -v websockify > /dev/null 2>&1; then
+                curl -fsSL https://github.com/novnc/websockify/archive/refs/tags/v0.13.0.tar.gz -o /tmp/websockify.tar.gz
+                mkdir -p /usr/share/websockify
+                gtar xzf /tmp/websockify.tar.gz -C /usr/share/websockify --strip-components=1
+                printf '%s\n' '#!/bin/sh' \
+                    'exec python3 /usr/share/websockify/run "$@"' > /usr/local/bin/websockify
+                chmod +x /usr/local/bin/websockify
+            fi
             ;;
         "arch"|"archlinux")
             pacman -S --noconfirm --needed tigervnc > /dev/null 2>&1
@@ -363,6 +405,11 @@ main() {
             return 1
             ;;
     esac
+
+    if [ "$distro" = "chimera" ] && [ "$de" != "xfce4" ]; then
+        log "WARNING" "Only XFCE is available on Chimera, installing XFCE instead." "$YELLOW"
+        de="xfce4"
+    fi
 
     vnc_port=$(get_port_input "VNC" "5901")
     novnc_port=$(get_port_input "noVNC (web)" "6080")
