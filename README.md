@@ -70,9 +70,7 @@
 - <img width="16" height="16" src="https://www.plamolinux.org/images/garland_logo.jpg" /> Plamo Linux
 - <img width="16" height="16" src="https://linuxmint.com/web/img/favicon.ico" /> Linux Mint
 - <img width="16" height="16" src="https://en.altlinux.org/favicon.svg" /> Alt Linux
-- <img width="16" height="16" src="https://www.funtoo.org/images/8/88/Latest-funtoo.png" /> Funtoo Linux
 - <img width="16" height="16" src="https://www.openeuler.org/favicon.ico" /> openEuler
-- <img width="16" height="16" src="https://springdale.math.ias.edu/chrome/site/puias-springdale.png" /> Springdale Linux
 
 ## 🚀 Quick Start
 

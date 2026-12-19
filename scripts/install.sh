@@ -34,9 +34,7 @@ distributions="
 18:Plamo Linux:plamo:false::
 19:Linux Mint:mint:false::
 20:Alt Linux:alt:false::
-21:Funtoo Linux:funtoo:false::
-22:openEuler:openeuler:false::
-23:Springdale Linux:springdalelinux:false::
+21:openEuler:openeuler:false::
 "
 
 # Count the number of distributions
