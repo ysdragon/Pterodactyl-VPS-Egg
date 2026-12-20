@@ -36,13 +36,13 @@ if [ ! -e "/autorun.sh" ]; then
 fi
 
 printf "\033c"
-printf "${GREEN}Starting..${NC}\n"
+printf "${GREEN}Starting...${NC}\n"
 sleep 1
 printf "\033c"
 
 # Function to handle cleanup on exit
 cleanup() {
-    log "INFO" "Session ended. Goodbye!" "$GREEN"
+    log "INFO" "Session ended. Goodbye!" "$YELLOW"
     exit 0
 }
 
@@ -523,9 +523,7 @@ start_tunnel() {
     
     if [ -n "$TUNNEL_URL" ]; then
         log "SUCCESS" "Tunnel started!" "$GREEN"
-        printf "\n${CYAN}========================================${NC}\n"
-        printf "${GREEN}noVNC URL: ${WHITE}${TUNNEL_URL}/vnc.html${NC}\n"
-        printf "${CYAN}========================================${NC}\n\n"
+        printf "\n${GREEN}noVNC URL: ${WHITE}${TUNNEL_URL}/vnc.html${NC}\n\n"
         log "INFO" "Share this URL to access your desktop from anywhere" "$YELLOW"
     else
         log "WARNING" "Tunnel started but URL not yet available" "$YELLOW"
@@ -780,7 +778,7 @@ install_ssh() {
 
 # Function to show system status
 show_system_status() {
-    log "INFO" "System Status:" "$GREEN"
+    log "INFO" "System Status:" "$YELLOW"
     uptime
     free -h
     df -h
