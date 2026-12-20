@@ -556,10 +556,10 @@ install_xrdp() {
     log "INFO" "Installing XRDP for $distro..." "$YELLOW"
     case "$distro" in
         "debian"|"ubuntu"|"linuxmint"|"kali"|"devuan"|"altlinux")
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xrdp xorgxrdp > /dev/null 2>&1
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xrdp xorgxrdp tint2 > /dev/null 2>&1
             ;;
         "fedora")
-            dnf install -y xrdp xorgxrdp xsetroot > /dev/null 2>&1
+            dnf install -y --skip-unavailable xrdp xorgxrdp xsetroot tint2 icewm > /dev/null 2>&1
             ;;
         "arch"|"archlinux")
             pacman -Sy --noconfirm --needed xrdp > /dev/null 2>&1
@@ -612,10 +612,10 @@ if command -v icewm > /dev/null 2>&1; then
 elif command -v openbox > /dev/null 2>&1; then
     openbox 2>/dev/null &
     sleep 1
-    if command -v lxpanel > /dev/null 2>&1; then
-        exec lxpanel
-    elif command -v tint2 > /dev/null 2>&1; then
+    if command -v tint2 > /dev/null 2>&1; then
         exec tint2
+    elif command -v lxpanel > /dev/null 2>&1; then
+        exec lxpanel
     fi
 fi
 exec xterm
