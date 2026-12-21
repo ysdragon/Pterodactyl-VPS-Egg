@@ -559,7 +559,7 @@ install_tunnel() {
         printf "\nChoose tunnel provider:\n"
         printf "  1) Cloudflare\n"
         printf "  2) OpenTunnel\n"
-        printf "Enter choice [1-2]: "
+        printf "Enter choice [1-2]:\n"
         read -r choice
         case "$choice" in
             1) provider="cloudflare" ;;
@@ -585,9 +585,9 @@ install_tunnel() {
         default_port="$NOVNC_PORT"
     fi
     if [ -n "$default_port" ]; then
-        printf "Local port to expose [%s]: " "$default_port"
+        printf "Local port to expose [%s]:\n" "$default_port"
     else
-        printf "Local port to expose: "
+        printf "Local port to expose:\n"
     fi
     read -r tunnel_port
     tunnel_port="${tunnel_port:-$default_port}"
@@ -819,9 +819,9 @@ install_xrdp() {
         log "ERROR" "XRDP package not available for $distro." "$RED"
         return 1
     fi
-    printf "Enter XRDP port (one of your allocated ports): "
+    printf "Enter XRDP port (one of your allocated ports):\n"
     read -r xrdp_port
-    printf "Enter XRDP password: "
+    printf "Enter XRDP password:\n"
     read -r xrdp_password
     if [ -z "$xrdp_port" ] || [ -z "$xrdp_password" ]; then
         log "ERROR" "Port and password are required." "$RED"
