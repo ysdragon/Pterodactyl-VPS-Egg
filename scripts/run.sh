@@ -487,53 +487,210 @@ install_cloudflared() {
     log "SUCCESS" "cloudflared installed" "$GREEN"
 }
 
-start_tunnel() {
-    if [ ! -f "$GUI_CONFIG_FILE" ]; then
-        log "ERROR" "GUI not installed. Run 'install-gui' first." "$RED"
-        return 1
-    fi
-    
-    if pgrep -f "cloudflared.*tunnel" > /dev/null 2>&1; then
-        log "WARNING" "Tunnel is already running." "$YELLOW"
+install_opentunnel() {
+    if command -v opentunnel > /dev/null 2>&1; then
         return 0
     fi
-    
-    install_cloudflared || return 1
-    
-    parse_gui_config
-    
-    if ! pgrep -f "websockify" > /dev/null 2>&1; then
-        start_novnc
-        sleep 3
+    log "INFO" "Installing opentunnel..." "$YELLOW"
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) ot_arch="x64" ;;
+        aarch64) ot_arch="arm64" ;;
+        *)
+            log "ERROR" "OpenTunnel has no prebuilt binary for $arch. Use Cloudflare instead." "$RED"
+            return 1
+            ;;
+    esac
+    ot_file="opentunnel-linux-${ot_arch}.tar.gz"
+    ot_base="https://github.com/anomalyco/opentunnel/releases/latest/download"
+    ot_tmp=$(mktemp -d) || return 1
+    if command -v curl > /dev/null 2>&1; then
+        curl -fsSL -o "$ot_tmp/$ot_file" "$ot_base/$ot_file" && curl -fsSL -o "$ot_tmp/SHA256SUMS" "$ot_base/SHA256SUMS"
+    elif command -v wget > /dev/null 2>&1; then
+        wget -q -O "$ot_tmp/$ot_file" "$ot_base/$ot_file" && wget -q -O "$ot_tmp/SHA256SUMS" "$ot_base/SHA256SUMS"
+    else
+        log "ERROR" "wget or curl required to download opentunnel" "$RED"
+        rm -rf "$ot_tmp"
+        return 1
     fi
-    
+    if [ ! -s "$ot_tmp/$ot_file" ]; then
+        log "ERROR" "Failed to download opentunnel" "$RED"
+        rm -rf "$ot_tmp"
+        return 1
+    fi
+    if command -v sha256sum > /dev/null 2>&1 && [ -s "$ot_tmp/SHA256SUMS" ]; then
+        ot_expected=$(awk -v f="$ot_file" '$2 == f { print $1 }' "$ot_tmp/SHA256SUMS")
+        ot_actual=$(sha256sum "$ot_tmp/$ot_file" | cut -d ' ' -f 1)
+        if [ -z "$ot_expected" ] || [ "$ot_expected" != "$ot_actual" ]; then
+            log "ERROR" "OpenTunnel checksum verification failed" "$RED"
+            rm -rf "$ot_tmp"
+            return 1
+        fi
+    fi
+    if ! tar -xzf "$ot_tmp/$ot_file" -C "$ot_tmp" opentunnel 2>/dev/null; then
+        log "ERROR" "Failed to extract opentunnel (tar with gzip support required)" "$RED"
+        rm -rf "$ot_tmp"
+        return 1
+    fi
+    mkdir -p /usr/local/bin
+    mv "$ot_tmp/opentunnel" /usr/local/bin/opentunnel
+    chmod +x /usr/local/bin/opentunnel
+    rm -rf "$ot_tmp"
+    log "SUCCESS" "opentunnel installed" "$GREEN"
+}
+
+TUNNEL_CONFIG_FILE="/tunnel_config.yml"
+
+parse_tunnel_config() {
+    TUNNEL_PROVIDER=""
+    TUNNEL_PORT=""
+    if [ -f "$TUNNEL_CONFIG_FILE" ]; then
+        TUNNEL_PROVIDER=$(grep -E '^\s*provider:' "$TUNNEL_CONFIG_FILE" | head -1 | sed 's/.*: *"*\([^"]*\)"*/\1/' | tr -d ' ')
+        TUNNEL_PORT=$(grep -E '^\s*port:' "$TUNNEL_CONFIG_FILE" | head -1 | sed 's/.*: *"*\([^"]*\)"*/\1/' | tr -d ' ')
+    fi
+}
+
+install_tunnel() {
+    provider="$1"
+    if [ -z "$provider" ]; then
+        printf "\nChoose tunnel provider:\n"
+        printf "  1) Cloudflare\n"
+        printf "  2) OpenTunnel\n"
+        printf "Enter choice [1-2]: "
+        read -r choice
+        case "$choice" in
+            1) provider="cloudflare" ;;
+            2) provider="opentunnel" ;;
+            *)
+                log "ERROR" "Invalid choice. Usage: install-tunnel [cloudflare|opentunnel]" "$RED"
+                return 1
+                ;;
+        esac
+    fi
+    case "$provider" in
+        cloudflare) install_cloudflared || return 1 ;;
+        opentunnel) install_opentunnel || return 1 ;;
+        *)
+            log "ERROR" "Unknown provider: $provider. Usage: install-tunnel [cloudflare|opentunnel]" "$RED"
+            return 1
+            ;;
+    esac
+
+    default_port=""
+    if [ -f "$GUI_CONFIG_FILE" ]; then
+        parse_gui_config
+        default_port="$NOVNC_PORT"
+    fi
+    if [ -n "$default_port" ]; then
+        printf "Local port to expose [%s]: " "$default_port"
+    else
+        printf "Local port to expose: "
+    fi
+    read -r tunnel_port
+    tunnel_port="${tunnel_port:-$default_port}"
+    case "$tunnel_port" in
+        ''|*[!0-9]*)
+            log "ERROR" "A numeric local port is required." "$RED"
+            return 1
+            ;;
+    esac
+
+    cat > "$TUNNEL_CONFIG_FILE" <<EOF
+tunnel:
+  provider: "$provider"
+  port: "$tunnel_port"
+EOF
+    log "SUCCESS" "Tunnel configured: $provider on local port $tunnel_port" "$GREEN"
+    log "INFO" "Run 'start-tunnel' to start it." "$YELLOW"
+}
+
+start_tunnel() {
+    parse_tunnel_config
+    provider="$TUNNEL_PROVIDER"
+    tunnel_port="$TUNNEL_PORT"
+
+    if [ -z "$provider" ] || [ -z "$tunnel_port" ]; then
+        if [ -f "$GUI_CONFIG_FILE" ]; then
+            # Backward compat: old setups only had gui_config and Cloudflare.
+            parse_gui_config
+            provider="cloudflare"
+            tunnel_port="$NOVNC_PORT"
+            log "INFO" "No tunnel config found, using Cloudflare on noVNC port $tunnel_port. Run 'install-tunnel' to choose a provider." "$YELLOW"
+        else
+            log "ERROR" "Tunnel not installed. Run 'install-tunnel' first." "$RED"
+            return 1
+        fi
+    fi
+
+    # Only one tunnel at a time: stop the other provider if it is running.
+    if [ "$provider" = "opentunnel" ] && pgrep -f "cloudflared.*tunnel" > /dev/null 2>&1; then
+        log "INFO" "Stopping Cloudflare tunnel first, only one tunnel can run at a time." "$YELLOW"
+        pkill -f "cloudflared.*tunnel" > /dev/null 2>&1
+        sleep 1
+    fi
+    if [ "$provider" = "cloudflare" ] && pgrep -x opentunnel > /dev/null 2>&1; then
+        log "INFO" "Stopping OpenTunnel first, only one tunnel can run at a time." "$YELLOW"
+        if command -v opentunnel > /dev/null 2>&1; then
+            opentunnel down > /dev/null 2>&1
+        fi
+        pkill -x opentunnel > /dev/null 2>&1
+        sleep 1
+    fi
+    if pgrep -f "cloudflared.*tunnel" > /dev/null 2>&1 || pgrep -x opentunnel > /dev/null 2>&1; then
+        log "WARNING" "Tunnel is already running. Run 'stop-tunnel' first." "$YELLOW"
+        return 0
+    fi
+
+    # If the exposed port is the noVNC port and noVNC is down, start it.
+    if [ -f "$GUI_CONFIG_FILE" ]; then
+        parse_gui_config
+        if [ "$tunnel_port" = "$NOVNC_PORT" ] && ! pgrep -f "websockify" > /dev/null 2>&1; then
+            start_novnc
+            sleep 3
+        fi
+    fi
+
     retries=0
     while [ $retries -lt 10 ]; do
-        if netstat -tln 2>/dev/null | grep -q ":$NOVNC_PORT " || ss -tln 2>/dev/null | grep -q ":$NOVNC_PORT "; then
+        if netstat -tln 2>/dev/null | grep -q ":$tunnel_port " || ss -tln 2>/dev/null | grep -q ":$tunnel_port "; then
             break
         fi
         sleep 1
         retries=$((retries + 1))
     done
-    
     if [ $retries -eq 10 ]; then
-        log "ERROR" "noVNC not listening on port $NOVNC_PORT after 10 seconds" "$RED"
+        log "ERROR" "Nothing listening on local port $tunnel_port after 10 seconds" "$RED"
         return 1
     fi
-    
-    log "INFO" "Starting Cloudflare tunnel for noVNC (port $NOVNC_PORT)..." "$YELLOW"
-    
+
+    if [ "$provider" = "opentunnel" ]; then
+        install_opentunnel || return 1
+        log "INFO" "Starting OpenTunnel for local port $tunnel_port..." "$YELLOW"
+        TUNNEL_LOG="/tmp/opentunnel.log"
+        opentunnel route add "$tunnel_port" --name novnc > "$TUNNEL_LOG" 2>&1
+        sleep 3
+        TUNNEL_URL=$(grep -o 'https://[^[:space:]]*\.opentunnel\.xyz' "$TUNNEL_LOG" | head -1)
+        if [ -n "$TUNNEL_URL" ]; then
+            log "SUCCESS" "Tunnel started!" "$GREEN"
+            printf "\n${GREEN}Tunnel URL: ${WHITE}${TUNNEL_URL}${NC}\n\n"
+            log "INFO" "Share this URL to access the service from anywhere" "$YELLOW"
+        else
+            log "WARNING" "Tunnel started but URL not yet available" "$YELLOW"
+            log "INFO" "Check $TUNNEL_LOG for the URL" "$YELLOW"
+        fi
+        return 0
+    fi
+
+    install_cloudflared || return 1
+    log "INFO" "Starting Cloudflare tunnel for local port $tunnel_port..." "$YELLOW"
     TUNNEL_LOG="/tmp/cloudflared.log"
-    cloudflared tunnel --url "http://localhost:$NOVNC_PORT" > "$TUNNEL_LOG" 2>&1 &
-    
+    cloudflared tunnel --url "http://localhost:$tunnel_port" > "$TUNNEL_LOG" 2>&1 &
     sleep 5
-    
     TUNNEL_URL=$(grep -o 'https://[^[:space:]]*\.trycloudflare\.com' "$TUNNEL_LOG" | head -1)
-    
     if [ -n "$TUNNEL_URL" ]; then
         log "SUCCESS" "Tunnel started!" "$GREEN"
-        printf "\n${GREEN}noVNC URL: ${WHITE}${TUNNEL_URL}/vnc.html${NC}\n\n"
-        log "INFO" "Share this URL to access your desktop from anywhere" "$YELLOW"
+        printf "\n${GREEN}Tunnel URL: ${WHITE}${TUNNEL_URL}${NC}\n\n"
+        log "INFO" "Share this URL to access the service from anywhere" "$YELLOW"
     else
         log "WARNING" "Tunnel started but URL not yet available" "$YELLOW"
         log "INFO" "Check $TUNNEL_LOG for the URL" "$YELLOW"
@@ -541,8 +698,12 @@ start_tunnel() {
 }
 
 stop_tunnel() {
-    log "INFO" "Stopping Cloudflare tunnel..." "$YELLOW"
+    log "INFO" "Stopping tunnel..." "$YELLOW"
     pkill -f "cloudflared.*tunnel" > /dev/null 2>&1
+    if command -v opentunnel > /dev/null 2>&1; then
+        opentunnel down > /dev/null 2>&1
+    fi
+    pkill -x opentunnel > /dev/null 2>&1
     log "SUCCESS" "Tunnel stopped." "$GREEN"
 }
 
@@ -804,11 +965,23 @@ gui_status() {
     fi
     printf "    Port: ${XRDP_PORT:-not installed}\n\n"
     printf "  ${YELLOW}Tunnel:${NC}\n"
+    parse_tunnel_config
+    if [ -n "$TUNNEL_PROVIDER" ]; then
+        printf "    Configured: $TUNNEL_PROVIDER on local port $TUNNEL_PORT\n"
+    fi
     if pgrep -f "cloudflared.*tunnel" > /dev/null 2>&1; then
+        printf "    Provider: Cloudflare\n"
         printf "    Status: ${GREEN}Running${NC}\n"
         TUNNEL_URL=$(grep -o 'https://[^[:space:]]*\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -1)
         if [ -n "$TUNNEL_URL" ]; then
-            printf "    URL: ${TUNNEL_URL}/vnc.html\n"
+            printf "    URL: ${TUNNEL_URL}\n"
+        fi
+    elif pgrep -x opentunnel > /dev/null 2>&1; then
+        printf "    Provider: OpenTunnel\n"
+        printf "    Status: ${GREEN}Running${NC}\n"
+        TUNNEL_URL=$(grep -o 'https://[^[:space:]]*\.opentunnel\.xyz' /tmp/opentunnel.log 2>/dev/null | head -1)
+        if [ -n "$TUNNEL_URL" ]; then
+            printf "    URL: ${TUNNEL_URL}\n"
         fi
     else
         printf "    Status: ${RED}Stopped${NC}\n"
@@ -1204,6 +1377,16 @@ execute_command() {
         ;;
         "start-tunnel")
             start_tunnel
+            print_prompt "$user"
+            return 0
+        ;;
+        "install-tunnel")
+            install_tunnel
+            print_prompt "$user"
+            return 0
+        ;;
+        "install-tunnel "*)
+            install_tunnel $(echo "$cmd" | cut -d' ' -f2)
             print_prompt "$user"
             return 0
         ;;
