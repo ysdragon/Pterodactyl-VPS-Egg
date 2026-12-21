@@ -65,14 +65,13 @@ cleanup() {
 
 # Function to get version label from distromap
 get_label() {
-    local distro="$1"
-    local version="$2"
-    local response
-    response=$(curl -s "$DISTRO_MAP_URL/distro/$distro/$version")
-    if echo "$response" | jq -e '.error' >/dev/null 2>&1; then
-        echo "$version"
+    _label_distro="$1"
+    _label_version="$2"
+    _label_response=$(curl -s "$DISTRO_MAP_URL/distro/$_label_distro/$_label_version")
+    if echo "$_label_response" | jq -e '.error' >/dev/null 2>&1; then
+        echo "$_label_version"
     else
-        echo "$response" | jq -r '.label'
+        echo "$_label_response" | jq -r '.label'
     fi
 }
 
@@ -100,7 +99,6 @@ install() {
     error_exit "Failed to fetch available versions for $pretty_name"
     
     # Convert to a list format
-    versions=""
     counter=1
     
     # Use a temporary file to avoid subshell variable scope issues

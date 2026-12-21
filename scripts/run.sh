@@ -98,7 +98,9 @@ reinstall() {
         rm -rf "$entry" 2>/dev/null
     done
     # One rm for everything left: a second rm could not start once the
-    # first deleted the loader and libraries it needs.
+    # first deleted the loader and libraries it needs. Deleting the
+    # rootfs system directories is the whole point of reinstall.
+    # shellcheck disable=SC2114
     rm -rf /etc /sbin /bin /lib /lib64 /usr 2>/dev/null
 }
 
@@ -252,7 +254,8 @@ start_vnc() {
     start_desktop_env() {
         export DISPLAY=":$VNC_DISPLAY_NUM"
         export HOME="$HOME"
-        export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+        XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+        export XDG_RUNTIME_DIR
         mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
         chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
@@ -1316,7 +1319,7 @@ execute_command() {
             return 0
         ;;
         "install-app "*)
-            install_app $(echo "$cmd" | cut -d' ' -f2)
+            install_app "$(echo "$cmd" | cut -d' ' -f2)"
             print_prompt "$user"
             return 0
         ;;
@@ -1386,7 +1389,7 @@ execute_command() {
             return 0
         ;;
         "install-tunnel "*)
-            install_tunnel $(echo "$cmd" | cut -d' ' -f2)
+            install_tunnel "$(echo "$cmd" | cut -d' ' -f2)"
             print_prompt "$user"
             return 0
         ;;

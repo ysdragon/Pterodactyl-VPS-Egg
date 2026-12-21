@@ -2,11 +2,11 @@
 # Sleep for 2 seconds to ensure container is ready
 sleep 2
 
-cd /home/container
-MODIFIED_STARTUP=$(eval echo $(echo ${STARTUP} | sed -e 's/{{/${/g' -e 's/}}/}/g'))
+cd /home/container || exit 1
 
 # Make internal Docker IP address available to processes.
-export INTERNAL_IP=$(ip route get 1 | awk '{print $NF;exit}')
+INTERNAL_IP=$(ip route get 1 | awk '{print $NF;exit}')
+export INTERNAL_IP
 
 # Check if already installed
 if [ ! -e "$HOME/.installed" ]; then
