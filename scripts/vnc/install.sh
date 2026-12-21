@@ -77,11 +77,11 @@ install_de_debian() {
             echo "startlxde"
             ;;
         "lxqt")
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lxqt openbox dbus-x11 x11-xserver-utils xfonts-base tint2 >&2
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends lxqt openbox dbus-x11 x11-xserver-utils xfonts-base tint2 >&2
             echo "startlxqt"
             ;;
         "mate")
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mate-desktop-environment-core dbus-x11 x11-xserver-utils xfonts-base tint2 >&2
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mate-desktop-environment-core openbox dbus-x11 x11-xserver-utils xfonts-base tint2 >&2
             echo "mate-session"
             ;;
     esac
@@ -110,7 +110,7 @@ install_de_alpine() {
             echo "startlxqt"
             ;;
         "mate")
-            apk add --no-cache mate-desktop-environment mate-terminal 2>&1 | grep -v "^fetch\|^OK:" >&2
+            apk add --no-cache mate-desktop-environment mate-terminal openbox 2>&1 | grep -v "^fetch\|^OK:" >&2
             echo "mate-session"
             ;;
     esac
@@ -155,7 +155,7 @@ install_de_arch() {
             echo "startlxqt"
             ;;
         "mate")
-            pacman -S --noconfirm --needed mate mate-extra xorg-server xorg-xinit xorg-xsetroot dbus tint2 ttf-dejavu >&2
+            pacman -S --noconfirm --needed mate mate-extra openbox xorg-server xorg-xinit xorg-xsetroot dbus tint2 ttf-dejavu >&2
             echo "mate-session"
             ;;
     esac
@@ -164,7 +164,9 @@ install_de_arch() {
 install_de_fedora() {
     de="$1"
     log "INFO" "Installing X11 base packages..." "$YELLOW" >&2
-    dnf install -y xorg-x11-xauth xsetroot dejavu-sans-fonts dbus dbus-x11 xterm tint2 >&2
+    # openbox: MATE needs it instead of marco, which paints the root
+    # window black under proot and xsetroot cannot repaint over it.
+    dnf install -y --skip-unavailable xorg-x11-xauth xsetroot dejavu-sans-fonts dbus dbus-x11 xterm tint2 openbox >&2
 
     case "$de" in
         "xfce4")
@@ -206,7 +208,7 @@ install_de_void() {
             echo "startlxqt"
             ;;
         "mate")
-            xbps-install -y mate xorg xsetroot dbus tint2 dejavu-fonts-ttf >&2
+            xbps-install -y mate openbox xorg xsetroot dbus tint2 dejavu-fonts-ttf >&2
             echo "mate-session"
             ;;
     esac
@@ -221,6 +223,12 @@ install_desktop_environment() {
     de_startup=""
     case "$distro" in
         "debian"|"ubuntu"|"linuxmint"|"kali"|"devuan")
+            if [ "$distro" = "linuxmint" ] && grep -q "linuxmint.com \(wilma\|xia\|zara\|zena\)" /etc/apt/sources.list 2>/dev/null; then
+                # Mint 22.x is based on Ubuntu noble, but the rootfs image
+                # ships jammy Ubuntu sources, so apt fails with held
+                # broken packages. Point the Ubuntu sources at noble.
+                sed -i 's|\(ubuntu\.com/ubuntu\) jammy|\1 noble|g' /etc/apt/sources.list
+            fi
             apt-get update -qq >&2
             de_startup=$(install_de_debian "$de")
             ;;

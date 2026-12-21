@@ -227,17 +227,19 @@ start_vnc() {
         return 1
     fi
     
-    if pgrep -x "Xvnc" > /dev/null 2>&1 || pgrep -x "Xtightvnc" > /dev/null 2>&1; then
-        log "WARNING" "VNC server is already running." "$YELLOW"
-        return 0
-    fi
-    
-    log "INFO" "Starting VNC server on port $VNC_PORT..." "$YELLOW"
-    
     VNC_DISPLAY_NUM=$((VNC_PORT - 5900))
     if [ "$VNC_DISPLAY_NUM" -lt 1 ]; then
         VNC_DISPLAY_NUM=1
     fi
+
+    # Only this display counts: another Xvnc on a different display is
+    # not our server, and the TigerVNC binary is Xtigervnc, not Xtightvnc.
+    if pgrep -f "(Xtigervnc|Xvnc) :$VNC_DISPLAY_NUM " > /dev/null 2>&1; then
+        log "WARNING" "VNC server is already running." "$YELLOW"
+        return 0
+    fi
+
+    log "INFO" "Starting VNC server on port $VNC_PORT..." "$YELLOW"
     
     mkdir -p "$HOME/.vnc" 2>/dev/null
     mkdir -p /tmp/.X11-unix 2>/dev/null || true
@@ -308,7 +310,13 @@ start_vnc() {
                 # Skip pcmanfm-qt --desktop — requires D-Bus
                 ;;
             mate)
-                marco 2>/dev/null &
+                # Marco paints the root window black under proot and
+                # xsetroot cannot repaint over it, verified on Alpine.
+                if command -v openbox > /dev/null 2>&1; then
+                    openbox 2>/dev/null &
+                else
+                    marco 2>/dev/null &
+                fi
                 sleep 1
                 start_panel_with_fallback mate-panel
                 ;;
@@ -326,6 +334,9 @@ start_vnc() {
         # screen is black behind the panel.
         if command -v xsetroot > /dev/null 2>&1; then
             xsetroot -solid "#2e5a88" 2>/dev/null
+            # MATE and XFCE panels can repaint the root black after
+            # starting, so set the color once more.
+            (sleep 5; xsetroot -solid "#2e5a88" 2>/dev/null) &
         fi
 
         log "INFO" "Desktop started: $GUI_DE" "$YELLOW"
@@ -391,10 +402,8 @@ stop_vnc() {
         vncserver -kill ":$VNC_DISPLAY_NUM" > /dev/null 2>&1
     fi
     
-    pkill -f "Xvnc" > /dev/null 2>&1
-    pkill -f "Xtigervnc" > /dev/null 2>&1
-    pkill -f "x11vnc" > /dev/null 2>&1
-    pkill -f "Xvfb" > /dev/null 2>&1
+    pkill -f "(Xtigervnc|Xvnc|Xvfb) :$VNC_DISPLAY_NUM " > /dev/null 2>&1
+    pkill -f "x11vnc -display :$VNC_DISPLAY_NUM " > /dev/null 2>&1
     pkill -f "tint2" > /dev/null 2>&1 || true
     
     log "SUCCESS" "VNC server stopped." "$GREEN"
@@ -537,6 +546,62 @@ stop_tunnel() {
     log "SUCCESS" "Tunnel stopped." "$GREEN"
 }
 
+
+# Arch, Chimera and Void ship no xrdp package, so build it from source there.
+build_xrdp_from_source() {
+    distro="$1"
+    log "INFO" "No XRDP package for $distro, building from source. This takes several minutes." "$YELLOW"
+    case "$distro" in
+        arch|archlinux)
+            rm -f /var/lib/pacman/db.lck; pacman -Sy --noconfirm --needed base-devel openssl libx11 libxfixes libxrandr pam xorg-server-devel pixman nasm pkgconf curl tar > /dev/null 2>&1
+            ;;
+        chimera)
+            for p in gmake pkgconf openssl-devel libx11-devel libxfixes-devel libxrandr-devel linux-pam-devel pixman-devel nasm curl gtar clang linux-headers gsed xserver-xorg xserver-xorg-devel procps; do
+                echo y | apk add --no-cache "$p" > /dev/null 2>&1
+            done
+            ;;
+        void)
+            xbps-install -y base-devel openssl-devel libx11-devel libxfixes-devel libxrandr-devel pam-devel xorg-server-devel pixman-devel nasm pkg-config curl tar > /dev/null 2>&1
+            ;;
+    esac
+    if ! command -v curl > /dev/null 2>&1 && ! command -v wget > /dev/null 2>&1; then
+        install_wget
+    fi
+    ensure_tar || return 1
+    build_dir=/tmp/xrdp-build
+    rm -rf "$build_dir"
+    mkdir -p "$build_dir"
+    for proj in xrdp xorgxrdp; do
+        url="https://github.com/neutrinolabs/$proj/releases/download/v0.10.1/$proj-0.10.1.tar.gz"
+        log "INFO" "Downloading $proj..." "$YELLOW"
+        if command -v curl > /dev/null 2>&1; then
+            curl -fsSL -o "$build_dir/$proj.tar.gz" "$url" || { log "ERROR" "Failed to download $proj." "$RED"; return 1; }
+        else
+            wget -q -O "$build_dir/$proj.tar.gz" "$url" || wget -q --no-check-certificate -O "$build_dir/$proj.tar.gz" "$url" || { log "ERROR" "Failed to download $proj." "$RED"; return 1; }
+        fi
+        tar -xzf "$build_dir/$proj.tar.gz" -C "$build_dir" || { log "ERROR" "Failed to extract $proj." "$RED"; return 1; }
+        log "INFO" "Building $proj..." "$YELLOW"
+        (
+            cd "$build_dir/$proj-0.10.1" || exit 1
+            if command -v gsed > /dev/null 2>&1; then
+                mkdir -p /tmp/xrdp-tools
+                ln -sf "$(command -v gsed)" /tmp/xrdp-tools/sed
+                PATH="/tmp/xrdp-tools:$PATH"
+                export PATH
+            fi
+            if [ "$proj" = "xrdp" ]; then
+                CFLAGS="-g -O2 -Wno-error" ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --enable-pam > /tmp/xrdp-build.log 2>&1 || exit 1
+            else
+                CFLAGS="-g -O2 -Wno-error" ./configure --prefix=/usr > /tmp/xorgxrdp-build.log 2>&1 || exit 1
+            fi
+            find . -name Makefile -exec sed -i.bak "s/-Werror//g" {} + 2>/dev/null; make -j"$(nproc 2>/dev/null || echo 2)" >> /tmp/$proj-build.log 2>&1 || exit 1
+            make install >> /tmp/$proj-build.log 2>&1 || exit 1
+        ) || { log "ERROR" "Building $proj failed. Check /tmp/$proj-build.log" "$RED"; return 1; }
+    done
+    rm -rf "$build_dir"
+    command -v xrdp > /dev/null 2>&1
+}
+
 install_xrdp() {
     if [ ! -f "$GUI_CONFIG_FILE" ]; then
         log "ERROR" "GUI not installed. Run 'install-gui' first." "$RED"
@@ -576,6 +641,17 @@ install_xrdp() {
     esac
     fi
     if ! command -v xrdp > /dev/null 2>&1; then
+        case "$distro" in
+            arch|archlinux|chimera|void)
+                build_xrdp_from_source "$distro" || return 1
+                ;;
+            *)
+                log "ERROR" "XRDP package not available for $distro." "$RED"
+                return 1
+                ;;
+        esac
+    fi
+    if ! command -v xrdp > /dev/null 2>&1; then
         log "ERROR" "XRDP package not available for $distro." "$RED"
         return 1
     fi
@@ -593,6 +669,10 @@ install_xrdp() {
     fi
     printf 'vpsuser:%s\n' "$xrdp_password" | chpasswd 2>/dev/null
     printf 'root:%s\n' "$xrdp_password" | chpasswd 2>/dev/null
+    # Chimera chpasswd leaves the account locked, passwd works there
+    if grep -q '^vpsuser:!' /etc/shadow 2>/dev/null; then
+        printf '%s\n%s\n' "$xrdp_password" "$xrdp_password" | passwd vpsuser > /dev/null 2>&1
+    fi
     # Session script: same desktop as VNC, blue background included
     mkdir -p /etc/xrdp
     cat > /etc/xrdp/startwm.sh <<'XSTARTWM'
@@ -624,6 +704,12 @@ XSTARTWM
         cp /etc/xrdp/startwm.sh /usr/libexec/xrdp/startwm-bash.sh
         chmod +x /usr/libexec/xrdp/startwm-bash.sh
     fi
+    for xorg_path in /usr/lib/Xorg /usr/libexec/Xorg /usr/lib/xorg/Xorg; do
+        if [ -x "$xorg_path" ]; then
+            sed -i "s|^param=Xorg$|param=$xorg_path|" /etc/xrdp/sesman.ini 2>/dev/null
+            break
+        fi
+    done
     cp /etc/xrdp/startwm.sh "$HOME/.xsession" 2>/dev/null
     chmod +x "$HOME/.xsession" 2>/dev/null
     if [ -f /etc/xrdp/xrdp.ini ]; then
@@ -659,13 +745,14 @@ start_xrdp() {
     fi
     log "INFO" "Starting XRDP on port $XRDP_PORT..." "$YELLOW"
     mkdir -p /var/run/xrdp /var/log 2>/dev/null
+    rm -f /var/run/xrdp-sesman.pid /var/run/xrdp/xrdp-sesman.pid 2>/dev/null
     if command -v xrdp-sesman > /dev/null 2>&1; then
         xrdp-sesman > /dev/null 2>&1 &
         sleep 1
     fi
     xrdp --nodaemon > /dev/null 2>&1 &
     sleep 2
-    if pgrep -x "xrdp" > /dev/null 2>&1; then
+    if pgrep -x "xrdp" > /dev/null 2>&1 || ls /proc/*/comm > /dev/null 2>&1 && grep -qx xrdp /proc/*/comm 2>/dev/null; then
         log "SUCCESS" "XRDP started on port $XRDP_PORT" "$GREEN"
         log "INFO" "Connect with an RDP client to <server-ip>:$XRDP_PORT as ${XRDP_USER:-vpsuser}" "$YELLOW"
     else
@@ -776,10 +863,62 @@ install_ssh() {
     log "SUCCESS" "SSH installed successfully." "$GREEN"
 }
 
+
+start_ssh() {
+    if [ ! -x /usr/local/bin/ssh ]; then
+        log "ERROR" "SSH not installed. Run 'install-ssh' first." "$RED"
+        return 1
+    fi
+    if pgrep -f "/usr/local/bin/ssh" > /dev/null 2>&1; then
+        log "WARNING" "SSH server is already running." "$YELLOW"
+        return 0
+    fi
+    port=$(sed -n 's/^[[:space:]]*port:[[:space:]]*//p' /ssh_config.yml 2>/dev/null | head -1 | tr -d '"')
+    # Older binaries have no -d flag and exit on stdin EOF, so hold stdin open.
+    if timeout 3 /usr/local/bin/ssh -h 2>&1 | grep -q -- "-d"; then
+        /usr/local/bin/ssh -d > /tmp/ssh-server.log 2>&1
+    else
+        (tail -f /dev/null | nohup /usr/local/bin/ssh > /tmp/ssh-server.log 2>&1 &)
+    fi
+    sleep 2
+    if pgrep -f "/usr/local/bin/ssh" > /dev/null 2>&1; then
+        log "SUCCESS" "SSH server started on port ${port:-2222}." "$GREEN"
+    else
+        log "ERROR" "SSH server failed to start. Check /tmp/ssh-server.log" "$RED"
+        return 1
+    fi
+}
+
+stop_ssh() {
+    if pkill -f "/usr/local/bin/ssh" > /dev/null 2>&1; then
+        log "SUCCESS" "SSH server stopped." "$GREEN"
+    else
+        log "WARNING" "SSH server is not running." "$YELLOW"
+    fi
+}
+
 # Function to show system status
 show_system_status() {
     log "INFO" "System Status:" "$YELLOW"
     uptime
+    # free and df show host totals under proot, cgroup files show real limits.
+    if [ -f /sys/fs/cgroup/memory.max ]; then
+        mem_max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)
+        mem_cur=$(cat /sys/fs/cgroup/memory.current 2>/dev/null)
+        if [ "$mem_max" = "max" ]; then
+            printf "Memory limit: unlimited, using %s MiB\n" "$((mem_cur / 1048576))"
+        elif [ -n "$mem_max" ] && [ -n "$mem_cur" ]; then
+            printf "Memory: %s MiB used of %s MiB limit\n" "$((mem_cur / 1048576))" "$((mem_max / 1048576))"
+        fi
+    fi
+    if [ -f /sys/fs/cgroup/cpu.max ]; then
+        read -r cpu_quota cpu_period < /sys/fs/cgroup/cpu.max
+        if [ "$cpu_quota" = "max" ]; then
+            printf "CPU limit: unlimited\n"
+        elif [ -n "$cpu_quota" ] && [ -n "$cpu_period" ] && [ "$cpu_period" -gt 0 ] 2>/dev/null; then
+            printf "CPU limit: %s%% of one core\n" "$((cpu_quota * 100 / cpu_period))"
+        fi
+    fi
     free -h
     df -h
     ps aux --sort=-%mem | head -n 10
@@ -835,6 +974,120 @@ restore_backup() {
     fi
 }
 
+
+update_scripts() {
+    base="https://raw.githubusercontent.com/ysdragon/pterodactyl-vps-egg/main/scripts"
+    if ! command -v curl > /dev/null 2>&1 && ! command -v wget > /dev/null 2>&1; then
+        log "INFO" "Installing wget." "$YELLOW"
+        install_wget
+    fi
+    log "INFO" "Downloading latest scripts..." "$YELLOW"
+    for f in run.sh common.sh; do
+        if command -v curl > /dev/null 2>&1; then
+            curl -fsSL -o "/tmp/$f.new" "$base/$f" || { log "ERROR" "Failed to download $f." "$RED"; return 1; }
+        else
+            wget -q -O "/tmp/$f.new" "$base/$f" || wget -q --no-check-certificate -O "/tmp/$f.new" "$base/$f" || { log "ERROR" "Failed to download $f." "$RED"; return 1; }
+        fi
+        # Never replace a working script with a broken download.
+        if ! sh -n "/tmp/$f.new"; then
+            log "ERROR" "Downloaded $f failed syntax check, keeping current version." "$RED"
+            rm -f /tmp/run.sh.new /tmp/common.sh.new
+            return 1
+        fi
+    done
+    if command -v curl > /dev/null 2>&1; then
+        curl -fsSL -o /tmp/vnc-install.sh.new "$base/vnc/install.sh" 2>/dev/null
+    else
+        wget -q -O /tmp/vnc-install.sh.new "$base/vnc/install.sh" 2>/dev/null
+    fi
+    if [ -s /tmp/vnc-install.sh.new ] && sh -n /tmp/vnc-install.sh.new; then
+        mkdir -p /usr/local/share/vps-egg
+        mv /tmp/vnc-install.sh.new /usr/local/share/vps-egg/vnc-install.sh
+    fi
+    cp /run.sh /run.sh.bak 2>/dev/null
+    cp /common.sh /common.sh.bak 2>/dev/null
+    mv /tmp/run.sh.new /run.sh
+    mv /tmp/common.sh.new /common.sh
+    chmod +x /run.sh /common.sh
+    log "SUCCESS" "Scripts updated. Restart the server to use the new version." "$GREEN"
+}
+
+
+install_app() {
+    app="$1"
+    distro=$(grep -E '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')
+    case "$app" in
+        wordpress|nextcloud|minecraft) ;;
+        *)
+            log "ERROR" "Usage: install-app <wordpress|nextcloud|minecraft>" "$RED"
+            return 1
+        ;;
+    esac
+    if ! command -v curl > /dev/null 2>&1 && ! command -v wget > /dev/null 2>&1; then
+        install_wget
+    fi
+    download() {
+        if command -v curl > /dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -q -O "$2" "$1" || wget -q --no-check-certificate -O "$2" "$1"; fi
+    }
+    download_stdout() {
+        if command -v curl > /dev/null 2>&1; then curl -fsSL "$1"; else wget -q -O - "$1" || wget -q --no-check-certificate -O - "$1"; fi
+    }
+    log "INFO" "Installing $app on $distro. This can take a while." "$YELLOW"
+    if [ "$app" = "minecraft" ]; then
+        case "$distro" in
+            debian|ubuntu|devuan|linuxmint|kali|altlinux) pkgs="openjdk-21-jre-headless" ;;
+            fedora|centos|rocky|almalinux|ol|amzn|openEuler) pkgs="java-21-openjdk-headless" ;;
+            alpine|chimera) pkgs="openjdk21-jre-headless" ;;
+            arch|archlinux) pkgs="jre21-openjdk-headless" ;;
+            void) pkgs="openjdk21-jre" ;;
+            opensuse*|sles) pkgs="java-21-openjdk-headless" ;;
+            *) pkgs="openjdk-21-jre-headless" ;;
+        esac
+        for p in $pkgs; do install_pkg "$p"; done
+        mkdir -p /opt/minecraft
+        paper_url=$(download_stdout "https://fill.papermc.io/v3/projects/paper/versions/1.21.4/builds/latest" 2>/dev/null | sed -n 's/.*"url":"\(https:[^"]*\.jar\)".*/\1/p' | head -1)
+        if [ -n "$paper_url" ] && download "$paper_url" /opt/minecraft/server.jar; then
+            printf 'eula=true\n' > /opt/minecraft/eula.txt
+            log "SUCCESS" "Minecraft installed in /opt/minecraft" "$GREEN"
+            log "INFO" "Run: cd /opt/minecraft && java -Xmx1G -jar server.jar nogui" "$YELLOW"
+            log "INFO" "It listens on port 25565. Set server-port in server.properties to one of your allocated ports." "$YELLOW"
+        else
+            log "ERROR" "Failed to download the server jar. Java was installed, download a jar manually into /opt/minecraft." "$RED"
+            return 1
+        fi
+        return 0
+    fi
+    # wordpress and nextcloud both run on PHP
+    case "$distro" in
+        debian|ubuntu|devuan|linuxmint|kali|altlinux) pkgs="php php-mysql php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server unzip" ;;
+        fedora|centos|rocky|almalinux|ol|amzn|openEuler) pkgs="php php-mysqlnd php-gd php-mbstring php-xml php-zip php-intl mariadb-server unzip" ;;
+        alpine|chimera) pkgs="php83 php83-mysqli php83-gd php83-curl php83-mbstring php83-xml php83-zip php83-intl mariadb unzip" ;;
+        arch|archlinux) pkgs="php php-gd mariadb unzip" ;;
+        void) pkgs="php php-gd mariadb unzip" ;;
+        opensuse*|sles) pkgs="php8 php8-mysql php8-gd php8-curl php8-mbstring php8-xml php8-zip php8-intl mariadb unzip" ;;
+        *) pkgs="php unzip" ;;
+    esac
+    for p in $pkgs; do install_pkg "$p"; done
+    ensure_tar || return 1
+    if [ "$app" = "wordpress" ]; then
+        mkdir -p /var/www
+        download "https://wordpress.org/latest.tar.gz" /tmp/wordpress.tar.gz || { log "ERROR" "Download failed." "$RED"; return 1; }
+        tar -xzf /tmp/wordpress.tar.gz -C /var/www || { log "ERROR" "Extract failed." "$RED"; return 1; }
+        log "SUCCESS" "WordPress extracted to /var/www/wordpress" "$GREEN"
+        log "INFO" "Start MariaDB, create a database and user, then run:" "$YELLOW"
+        log "INFO" "php -S 0.0.0.0:8080 -t /var/www/wordpress" "$YELLOW"
+        log "INFO" "Use one of your allocated ports instead of 8080, then open it in your browser to finish setup." "$YELLOW"
+    else
+        mkdir -p /var/www
+        download "https://download.nextcloud.com/server/releases/latest.tar.bz2" /tmp/nextcloud.tar.bz2 || { log "ERROR" "Download failed." "$RED"; return 1; }
+        tar -xjf /tmp/nextcloud.tar.bz2 -C /var/www || { log "ERROR" "Extract failed. Your tar may lack bzip2 support." "$RED"; return 1; }
+        log "SUCCESS" "Nextcloud extracted to /var/www/nextcloud" "$GREEN"
+        log "INFO" "Start MariaDB, create a database and user, then run:" "$YELLOW"
+        log "INFO" "php -S 0.0.0.0:8080 -t /var/www/nextcloud" "$YELLOW"
+        log "INFO" "Use one of your allocated ports instead of 8080, then open it in your browser to finish setup." "$YELLOW"
+    fi
+}
+
 # Function to print initial banner
 print_banner() {
     print_main_banner
@@ -881,6 +1134,26 @@ execute_command() {
         ;;
         "install-ssh")
             install_ssh
+            print_prompt "$user"
+            return 0
+        ;;
+        "install-app")
+            install_app
+            print_prompt "$user"
+            return 0
+        ;;
+        "install-app "*)
+            install_app $(echo "$cmd" | cut -d' ' -f2)
+            print_prompt "$user"
+            return 0
+        ;;
+        "start-ssh")
+            start_ssh
+            print_prompt "$user"
+            return 0
+        ;;
+        "stop-ssh")
+            stop_ssh
             print_prompt "$user"
             return 0
         ;;
@@ -967,6 +1240,11 @@ execute_command() {
         ;;
         "help")
             print_help_message
+            print_prompt "$user"
+            return 0
+        ;;
+        "update")
+            update_scripts
             print_prompt "$user"
             return 0
         ;;
